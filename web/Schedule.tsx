@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import type { Shift } from "../shared/types";
 import { statusLabels } from "../shared/types";
+import { GRINDER_CLEANING_LABEL, isGrinderCleaningDay } from "../shared/grinder-cleaning";
 import { Avatar, Empty } from "./App";
 import {
   addDays,
@@ -165,13 +166,14 @@ export function Schedule({
           <div className="month-grid">
             {monthDays.map((day, index) => {
               const outside = day.slice(0, 7) !== anchor.slice(0, 7);
+              const cleaning = isGrinderCleaningDay(day);
               const dayShifts = source.filter((shift) => shift.date === day && (!search || shift.user_name?.toLowerCase().includes(search.toLowerCase())));
               const openDay = () => { setAnchor(day); setMode("day"); };
               return (
               <div
                 key={day}
                 data-date={day}
-                className={`month-cell ${outside ? "adjacent-month" : "current-month"} ${day === today ? "is-today" : ""}`}
+                className={`month-cell ${outside ? "adjacent-month" : "current-month"} ${day === today ? "is-today" : ""} ${cleaning ? "grinder-cleaning-day" : ""}`}
               >
                 <div className="month-date-header">
                 <button
@@ -187,6 +189,7 @@ export function Schedule({
                   <button className="month-add" aria-label={`Добавить смену ${label(day)}`} onClick={() => create(day)}><Plus size={15} /></button>
                 )}
                 </div>
+                {cleaning && <small className="grinder-cleaning-label">{GRINDER_CLEANING_LABEL}</small>}
                 <div className="month-events">
                 {dayShifts.slice(0, 2).map(chip)}
                 {dayShifts.length > 2 && (
@@ -215,7 +218,7 @@ export function Schedule({
                   СОТРУДНИК <span>{staff.length}</span>
                 </th>
                 {visibleDays.map((day) => (
-                  <th key={day} className={day === today ? "current-day" : ""}>
+                  <th key={day} scope="col" data-date={day} className={`${day === today ? "current-day" : ""} ${isGrinderCleaningDay(day) ? "grinder-cleaning-day" : ""}`}>
                     <span>
                       {label(day, { weekday: "short" }).toUpperCase()}
                     </span>
@@ -223,6 +226,7 @@ export function Schedule({
                       {Number(day.slice(-2))}
                       {day === today && <i />}
                     </strong>
+                    {isGrinderCleaningDay(day) && <small className="grinder-cleaning-label">{GRINDER_CLEANING_LABEL}</small>}
                   </th>
                 ))}
               </tr>

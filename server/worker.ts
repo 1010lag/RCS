@@ -2,6 +2,7 @@ import { firebasePush, invalidPushToken, platformPushReady, type PushGateway } f
 import type { Database } from "./db";
 import { audit, notify, admins, uid } from "./domain";
 import { deliverTelegram, telegramBot, type TelegramGateway } from "./telegram";
+import { GRINDER_CLEANING_LABEL, isGrinderCleaningDay } from "../shared/grinder-cleaning";
 export async function tick(db: Database, push: PushGateway = firebasePush, telegram: TelegramGateway = telegramBot) {
   await db.tx(async (sql) => {
     await sql.query("DELETE FROM sessions WHERE expires_at<=clock_timestamp()");
@@ -48,7 +49,7 @@ export async function tick(db: Database, push: PushGateway = firebasePush, teleg
           (m === 120 ? s.r120 : s.r60) &&
           Number(s.remaining) <= m &&
           Number(s.remaining) > m - 1
-        )
+        ) {
           await notify(
             sql,
             [s.user_id],
@@ -58,6 +59,19 @@ export async function tick(db: Database, push: PushGateway = firebasePush, teleg
             `shift:${s.id}`,
             `reminder:${s.id}:${s.version}:${m}`,
           );
+          if (isGrinderCleaningDay(s.date))
+            await notify(
+              sql,
+              [s.user_id],
+              GRINDER_CLEANING_LABEL,
+              `${s.date} · В день вашей смены нужно почистить кофемолки. Начало смены в ${s.start_time}`,
+              "schedule",
+              `shift:${s.id}`,
+              // Keep the reminder prefix so both delivery channels recheck the
+              // assignment, shift version and enabled interval before sending.
+              `reminder:${s.id}:${s.version}:${m}:grinder-cleaning`,
+            );
+        }
     const warnings = await sql.query(
       "SELECT l.id,l.listed_by,l.shift_id FROM exchange_listings l WHERE l.status='open' AND l.closes_at>clock_timestamp()+interval '29 minutes' AND l.closes_at<=clock_timestamp()+interval '30 minutes'",
     );

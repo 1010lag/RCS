@@ -965,6 +965,32 @@ table tbody tr:last-child td {
   background: var(--red);
   border-radius: 50%;
 }
+.schedule-table thead th.grinder-cleaning-day {
+  background: var(--accent-surface, #fff0ee);
+  border-bottom: 2px solid var(--accent, #bc2d26);
+}
+.schedule-table thead th.grinder-cleaning-day > strong {
+  color: var(--accent, #bc2d26);
+}
+.grinder-cleaning-label {
+  display: block;
+  color: var(--accent, #bc2d26);
+  font-size: 10px;
+  line-height: 1.35;
+  font-weight: 750;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.schedule-table .grinder-cleaning-label { margin-top: 10px; }
+.month-cell.grinder-cleaning-day .month-date-header {
+  background: var(--accent-surface, #fff0ee);
+  border-radius: 6px;
+}
+.month-cell.grinder-cleaning-day .month-day-number {
+  box-shadow: inset 0 0 0 1px var(--accent, #bc2d26);
+}
+.month-cell .grinder-cleaning-label { margin: 0 0 6px; }
 .shift-chip {
   display: block;
   width: 100%;
@@ -2800,6 +2826,7 @@ table tbody tr:last-child td {
   .month-day { flex-direction: column; gap: 0; font-size: 13px; }
   .month-day-number { width: 28px; height: 28px; }
   .month-day-month { font-size: 9px; padding: 0; line-height: 12px; }
+  .month-cell .grinder-cleaning-label { font-size: 7.5px; letter-spacing: -0.15px; }
   .month-add { display: none; }
   .month-cell .shift-chip { width: 20px; padding: 0; border: 0; background: transparent; }
   .month-cell .chip-time { display: none; }
