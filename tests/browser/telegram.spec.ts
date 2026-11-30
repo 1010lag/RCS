@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 
 test("profile connects Telegram, queues a test and disconnects", async ({ page, context }) => {
   await context.addCookies([{ name: "rcs_session", value: "telegram-test-session", url: "http://127.0.0.1:3181", httpOnly: true, sameSite: "Strict" }]);

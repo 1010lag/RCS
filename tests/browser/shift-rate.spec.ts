@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 
 test("an administrator raises a single shift rate and payroll totals use it without changing other days", async ({ page, context }) => {
   await context.setExtraHTTPHeaders({ "X-Forwarded-For": "127.41.0.1" });

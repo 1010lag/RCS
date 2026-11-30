@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 
 test("grinder cleaning stays on a four-day cycle in every calendar view and fits a phone", async ({ page }) => {
   await page.context().addCookies([{

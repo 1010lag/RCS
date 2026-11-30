@@ -1,4 +1,5 @@
-import { test, expect, type BrowserContext, type Page } from "@playwright/test";
+import type { BrowserContext, Page } from "@playwright/test";
+import { test, expect } from "./fixtures";
 import { addDays, label, weekStart } from "../../web/dates";
 
 async function fillSchedule(page: Page, context: BrowserContext, offset: number) {

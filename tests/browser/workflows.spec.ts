@@ -1,4 +1,5 @@
-import { test, expect, type Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { test, expect, closeContext } from "./fixtures";
 import { mkdir } from "node:fs/promises";
 import sharp from "sharp";
 async function login(page: Page, i = 0) {
@@ -144,8 +145,8 @@ test("two sessions: server event refreshes notification view", async ({
   await expect(
     baristaPage.getByText("Тест синхронизации", { exact: true }),
   ).toBeVisible({ timeout: 5000 });
-  await adminContext.close();
-  await baristaContext.close();
+  await closeContext(adminContext);
+  await closeContext(baristaContext);
 });
 test("offline PWA restores the user snapshot and disables mutations", async ({
   page,
@@ -280,7 +281,7 @@ test("calendar uses Minsk when the device is in Los Angeles", async ({
   await expect(page.locator(".date-pill")).toContainText(
     String(Number(serverDate.slice(-2))),
   );
-  await context.close();
+  await closeContext(context);
 });
 
 test("device push controls show registration, test acceptance and disconnect", async ({
@@ -509,7 +510,7 @@ test("Android portrait at 9:16 keeps app controls within the phone screen", asyn
       () => document.documentElement.scrollWidth <= innerWidth + 1,
     ),
   ).toBe(true);
-  await context.close();
+  await closeContext(context);
 });
 
 test("barista avatar persists in the profile while calendars stay compact without avatars", async ({ page }) => {
@@ -817,7 +818,7 @@ test("four-character issued passwords open the app immediately and can be change
     await employee.getByLabel("Пароль", { exact: true }).fill("5678");
     await employee.getByRole("button", { name: "Войти в RCS" }).click();
     await expect(employee.getByRole("heading", { name: /Добр/ })).toBeVisible();
-  } finally { await context.close(); }
+  } finally { await closeContext(context); }
 });
 
 test("mobile menu keeps logout visible and permits another account after push cleanup fails", async ({ page }) => {

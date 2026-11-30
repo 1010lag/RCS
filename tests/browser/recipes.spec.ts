@@ -1,4 +1,5 @@
-import { test, expect, type BrowserContext, type Page } from "@playwright/test";
+import type { BrowserContext, Page } from "@playwright/test";
+import { test, expect, closeContext } from "./fixtures";
 import { mkdir } from "node:fs/promises";
 
 async function session(context: BrowserContext, admin = false) {
@@ -70,7 +71,7 @@ test("employees share, edit and delete each other's recipes across all three met
       await expect(other.getByRole("dialog")).not.toBeVisible();
       await expect(page.getByRole("heading", { name: updatedTitle, exact: true })).toHaveCount(0, { timeout: 20000 });
     }
-  } finally { await otherContext.close(); }
+  } finally { await closeContext(otherContext); }
 });
 
 test("mobile recipes keep two columns in both themes and remain readable offline", async ({ page, context }) => {

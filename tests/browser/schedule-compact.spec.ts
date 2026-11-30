@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures";
 
 test("compact schedules show names and times without avatars on desktop and phones", async ({ page, context }) => {
   await context.setExtraHTTPHeaders({ "X-Forwarded-For": "127.30.0.4" });
