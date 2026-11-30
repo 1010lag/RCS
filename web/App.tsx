@@ -84,6 +84,7 @@ import { CoffeeArt } from "./CoffeeArt";
 import { ThemeSettings } from "./ThemeSettings";
 import { AvatarSettings } from "./AvatarSettings";
 import { BatchShiftForm } from "./BatchShiftForm";
+import { ShiftPayField } from "./ShiftPayField";
 import { canTakeExchangeAt } from "../shared/exchange-window";
 import { PushControls } from "./PushControls";
 import { TelegramControls } from "./TelegramControls";
@@ -959,6 +960,10 @@ export function App() {
                     setAnchor={setAnchor}
                     today={today}
                     admin={isAdmin}
+                    types={data.types}
+                    offline={offline}
+                    onChanged={load}
+                    report={setToast}
                     open={(s) => setModal({ kind: "detail", shift: s })}
                     create={(date, userId) =>
                       setModal({ kind: "shift", date, userId })
@@ -1007,6 +1012,10 @@ export function App() {
                   setAnchor={setAnchor}
                   today={today}
                   admin={isAdmin}
+                  types={data.types}
+                  offline={offline}
+                  onChanged={load}
+                  report={setToast}
                   open={(s) => setModal({ kind: "detail", shift: s })}
                   create={(date, userId) =>
                     setModal({ kind: "shift", date, userId })
@@ -2054,6 +2063,10 @@ function ModalDialog({
   onAssigned: (date: string) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null),
+    [rateEmployees, setRateEmployees] = useState<User[]>([]),
+    [rateLoad, setRateLoad] = useState<"loading" | "ready" | "error">("loading"),
+    [selectedUser, setSelectedUser] = useState(modal.kind === "shift" ? modal.shift?.user_id ?? modal.userId ?? "" : ""),
+    [shiftRate, setShiftRate] = useState(modal.kind === "shift" && modal.shift?.rate_override ? modal.shift.rate ?? "" : ""),
     [typePayType, setTypePayType] = useState<"hourly" | "shift">(modal.kind === "type" ? modal.type?.pay_type ?? "hourly" : "hourly"),
     [employeeRole, setEmployeeRole] = useState<"admin" | "barista">(modal.kind === "employee" ? modal.employee?.role ?? "barista" : "barista"),
     [adjustments, setAdjustments] = useState<any[]>([]),
@@ -2087,15 +2100,29 @@ function ModalDialog({
         .then(setAdjustments)
         .catch(() => {});
   }, [modal]);
+  useEffect(() => {
+    if (modal.kind !== "shift" || user.role !== "admin") return;
+    void loadEmployeeRates();
+  }, [modal.kind, user.role]);
+  async function loadEmployeeRates() {
+    setRateLoad("loading");
+    try {
+      setRateEmployees(await api<User[]>("/employees"));
+      setRateLoad("ready");
+    } catch { setRateLoad("error"); }
+  }
   const admin = user.role === "admin";
   let title = "",
     body: ReactNode = null;
   if (modal.kind === "shift" && !modal.shift) {
     title = "Назначить смены";
-    body = <BatchShiftForm date={modal.date ?? minskDate(now)} userId={modal.userId} types={data.types} team={data.team} busy={busy} offline={offline} close={close} act={act} onAssigned={onAssigned} />;
+    body = <BatchShiftForm date={modal.date ?? minskDate(now)} userId={modal.userId} types={data.types} team={data.team} employees={rateEmployees} ratesReady={rateLoad === "ready"} busy={busy} offline={offline} close={close} act={act} onAssigned={onAssigned} />;
   }
   if (modal.kind === "shift" && modal.shift) {
     const s = modal.shift;
+    const selectedEmployee = rateEmployees.find(employee => employee.id === selectedUser);
+    const retainedOverride = s.rate_override && shiftRate !== "" && Number(shiftRate) === Number(s.rate);
+    const retainedSnapshot = !s.rate_override && !shiftRate && selectedUser === s.user_id && selectedType === s.type_id && selectedEmployee?.rate == null;
     title = s ? "Редактировать смену" : "Новая смена";
     body = (
       <Form
@@ -2111,7 +2138,7 @@ function ModalDialog({
                 status: b.status,
                 comment: b.comment,
                 exchange_locked: b.exchange_locked === "on",
-                rate_override: b.rate_override || null,
+                ...(!b.rate_override && !s.rate_override || s.rate_override && b.rate_override && Number(b.rate_override) === Number(s.rate) ? {} : { rate_override: b.rate_override || null }),
                 ...(s ? { version: s.version, reason: b.reason } : {}),
               }),
             "Смена сохранена",
@@ -2175,7 +2202,8 @@ function ModalDialog({
         <Field label="Сотрудник">
           <select
             name="user_id"
-            defaultValue={s?.user_id ?? modal.userId ?? ""}
+            value={selectedUser}
+            onChange={event => setSelectedUser(event.target.value)}
           >
             <option value="">Не назначен</option>
             {data.team.map((u) => (
@@ -2198,19 +2226,13 @@ function ModalDialog({
               ))}
           </select>
         </Field>
-        <Field
-          label="Ставка вручную, Br"
-          hint="Используется только без индивидуальной ставки. Если ставка задана в профиле сотрудника, вся зарплата считается по ней."
-        >
-          <input
-            name="rate_override"
-            inputMode="decimal"
-            type="number"
-            min={data.types.find((type) => type.id === selectedType)?.pay_type === "shift" ? "0" : "0.01"}
-            step="0.01"
-            placeholder="Автоматически"
-          />
-        </Field>
+        <ShiftPayField employee={selectedEmployee} type={data.types.find(type => type.id === selectedType)}
+          value={shiftRate} onChange={setShiftRate}
+          ready={rateLoad === "ready"}
+          payType={retainedOverride || retainedSnapshot ? s.pay_type : undefined}
+          fallbackRate={!s.rate_override && selectedUser === s.user_id && selectedType === s.type_id ? s.rate : undefined}
+          minutes={Math.max(0, (Number(end.slice(0, 2)) * 60 + Number(end.slice(3))) - (Number(start.slice(0, 2)) * 60 + Number(start.slice(3))))}
+          adjustmentMinutes={s.adjustment_minutes} adjustmentAmount={Number(s.adjustment_amount ?? 0)} />
         <Field label="Комментарий">
           <textarea name="comment" defaultValue={s?.comment ?? ""} rows={2} />
         </Field>
@@ -2238,7 +2260,7 @@ function ModalDialog({
           </button>
           <button
             className="btn primary"
-            disabled={busy || offline || !data.types.some((t) => t.active)}
+            disabled={busy || offline || rateLoad !== "ready" || !data.types.some((t) => t.active)}
           >
             {busy ? "Сохраняем…" : "Сохранить смену"}
           </button>
@@ -2356,8 +2378,8 @@ function ModalDialog({
         </Field>
         <p className="muted small">
           Вся зарплата автоматически пересчитается по новой ставке, включая
-          уже отработанные часы и будущие смены. Ставка сотрудника заменит
-          прежние ставки во всех его сменах. Открытые объявления закроются.
+          уже отработанные часы и будущие смены. Особые ставки отдельных смен
+          сохранятся. Открытые объявления закроются.
         </p>
         <Field label="Причина изменения">
           <input
@@ -2467,7 +2489,7 @@ function ModalDialog({
         </div>
         {e && (
           <>
-            <p className="muted small">При изменении ставки или модели оплаты вся зарплата автоматически пересчитывается, включая уже отработанные часы и будущие смены. Новая ставка заменяет прежние ставки во всех сменах сотрудника.</p>
+            <p className="muted small">При изменении ставки или модели оплаты зарплата автоматически пересчитывается, включая уже отработанные часы и будущие смены. Особые ставки отдельных смен сохраняются.</p>
             <label className="checkbox-field">
               <input type="checkbox" name="active" defaultChecked={e.active} />
               Сотрудник активен
@@ -2842,6 +2864,7 @@ function ModalDialog({
             </div>
           </div>
         )}
+        {s.rate !== undefined && <p className="muted small">{s.rate_override ? "Особая ставка на эту смену" : "Ставка"}: <strong>{currency(s.rate)} / {s.pay_type === "shift" ? "смену" : "час"}</strong></p>}
         {s.comment && <p className="detail-comment">{s.comment}</p>}
         {s.exchanged && (
           <p className="muted small">
@@ -2969,6 +2992,8 @@ function ModalDialog({
             <X size={20} />
           </button>
         </div>
+        {modal.kind === "shift" && rateLoad === "loading" && <p role="status" className="muted small">Загружаем ставки сотрудников…</p>}
+        {modal.kind === "shift" && rateLoad === "error" && <div className="error" role="alert">Не удалось загрузить ставки сотрудников. <button type="button" className="btn tiny" disabled={busy || offline} onClick={() => void loadEmployeeRates()}>Повторить загрузку ставок</button></div>}
         {error && (
           <div className="error" role="alert">
             {error}

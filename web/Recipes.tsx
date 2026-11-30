@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { BookOpen, Coffee, Plus, Trash2, X } from "lucide-react";
+import { BookOpen, Coffee, Pencil, Plus, Trash2, X } from "lucide-react";
 import { recipeMethods, type Recipe, type RecipeMethod } from "../shared/types";
 import { Field, Form } from "./App";
 import { api } from "./api";
@@ -11,7 +11,7 @@ const parameters = [
   ["temperature", "Температура", "93 °C"], ["grind", "Помол", "Средний"],
   ["brew_time", "Время", "2:30"],
 ] as const;
-type Dialog = { kind: "add" } | { kind: "read" | "delete"; recipe: Recipe };
+type Dialog = { kind: "add" } | { kind: "read" | "edit" | "delete"; recipe: Recipe };
 
 export function Recipes({ recipes, offline, onChanged, report }: {
   recipes: Recipe[]; offline: boolean; onChanged: () => Promise<void>; report: (text: string) => void;
@@ -39,7 +39,8 @@ export function Recipes({ recipes, offline, onChanged, report }: {
     finally { submitting.current = false; setBusy(false); }
   }
   const selected = dialog && dialog.kind !== "add" ? dialog.recipe : null;
-  const title = dialog?.kind === "add" ? "Добавить рецепт" : dialog?.kind === "delete" ? "Удалить рецепт?" : selected?.title;
+  const editing = dialog?.kind === "edit";
+  const title = dialog?.kind === "add" ? "Добавить рецепт" : editing ? "Редактировать рецепт" : dialog?.kind === "delete" ? "Удалить рецепт?" : selected?.title;
   return <section className="recipes" aria-label="Рецепты альтернативы">
     <div className="recipes-toolbar">
       <div className="recipe-tabs" role="tablist" aria-label="Способ приготовления">
@@ -60,7 +61,10 @@ export function Recipes({ recipes, offline, onChanged, report }: {
         {filtered.map(recipe => <article className="recipe-card" key={recipe.id}>
           <div className="recipe-card-heading">
             <span className="recipe-method-icon"><Coffee size={18} /></span>
-            <button className="icon-btn recipe-delete" aria-label={`Удалить рецепт «${recipe.title}»`} disabled={offline || busy} onClick={() => open({ kind: "delete", recipe })}><Trash2 size={16} /></button>
+            <div className="recipe-card-actions">
+              <button className="icon-btn recipe-edit" aria-label={`Редактировать рецепт «${recipe.title}»`} title="Редактировать рецепт" disabled={offline || busy} onClick={() => open({ kind: "edit", recipe })}><Pencil size={16} /></button>
+              <button className="icon-btn recipe-delete" aria-label={`Удалить рецепт «${recipe.title}»`} title="Удалить рецепт" disabled={offline || busy} onClick={() => open({ kind: "delete", recipe })}><Trash2 size={16} /></button>
+            </div>
           </div>
           <button className="recipe-open" onClick={() => open({ kind: "read", recipe })} aria-label={`Открыть рецепт «${recipe.title}»`}>
             <h2>{recipe.title}</h2>
@@ -81,21 +85,25 @@ export function Recipes({ recipes, offline, onChanged, report }: {
       <div className="modal-inner">
         <div className="modal-heading"><h2 id={`${id}-dialog-title`}>{title}</h2><button className="icon-btn" aria-label="Закрыть диалог" disabled={busy} onClick={close}><X size={20} /></button></div>
         {error && <div className="error" role="alert">{error}</div>}
-        {dialog.kind === "add" && <Form onSubmit={body => mutate(() => api("/recipes", "POST", { ...body, method }), "Рецепт добавлен для всей команды")}>
-          <p className="recipe-form-method">{recipeMethods[method]} · Общая коллекция команды</p>
+        {(dialog.kind === "add" || editing) && <Form key={`${dialog.kind}-${selected?.id ?? method}`} onSubmit={body => mutate(async () => {
+          await api(editing && selected ? `/recipes/${selected.id}` : "/recipes", editing ? "PUT" : "POST", body);
+          setMethod(body.method as RecipeMethod);
+        }, editing ? "Изменения рецепта сохранены для всей команды" : "Рецепт добавлен для всей команды")}>
+          <p className="recipe-form-method">Общая коллекция команды</p>
           <fieldset disabled={busy || offline}>
-            <Field label="Название рецепта"><input name="title" placeholder="Например, утренний V60" required maxLength={120} /></Field>
-            <div className="recipe-form-parameters">{parameters.map(([key, label, placeholder]) => <Field label={label} key={key}><input name={key} placeholder={placeholder} maxLength={80} /></Field>)}</div>
-            <Field label="Приготовление" hint="Опишите шаги, интервалы вливаний и особенности рецепта."><textarea name="instructions" required rows={7} maxLength={8000} placeholder={"1. Подготовьте фильтр и прогрейте посуду.\n2. Добавьте кофе…"} /></Field>
+            <Field label="Способ приготовления"><select name="method" defaultValue={selected?.method ?? method}>{methods.map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></Field>
+            <Field label="Название рецепта"><input name="title" defaultValue={selected?.title ?? ""} placeholder="Например, утренний V60" required maxLength={120} /></Field>
+            <div className="recipe-form-parameters">{parameters.map(([key, label, placeholder]) => <Field label={label} key={key}><input name={key} defaultValue={selected?.[key] ?? ""} placeholder={placeholder} maxLength={80} /></Field>)}</div>
+            <Field label="Приготовление" hint="Опишите шаги, интервалы вливаний и особенности рецепта."><textarea name="instructions" defaultValue={selected?.instructions ?? ""} required rows={7} maxLength={8000} placeholder={"1. Подготовьте фильтр и прогрейте посуду.\n2. Добавьте кофе…"} /></Field>
           </fieldset>
-          <div className="modal-footer"><button type="button" className="btn" disabled={busy} onClick={close}>Отмена</button><button type="submit" className="btn primary" disabled={busy || offline}>{busy ? "Сохраняем…" : "Сохранить рецепт"}</button></div>
+          <div className="modal-footer"><button type="button" className="btn" disabled={busy} onClick={close}>Отмена</button><button type="submit" className="btn primary" disabled={busy || offline}>{busy ? "Сохраняем…" : editing ? "Сохранить изменения" : "Сохранить рецепт"}</button></div>
         </Form>}
         {dialog.kind === "read" && selected && <>
           <span className="tag neutral">{recipeMethods[selected.method]}</span>
           <dl className="recipe-detail-parameters">{parameters.filter(([key]) => selected[key]).map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{selected[key]}</dd></div>)}</dl>
           <h3 className="recipe-steps-heading">Приготовление</h3><p className="recipe-instructions">{selected.instructions}</p>
           <p className="recipe-author">Добавил(а): {selected.author_name}</p>
-          <div className="modal-footer"><button className="btn" disabled={offline || busy} onClick={() => open({ kind: "delete", recipe: selected })}><Trash2 size={16} />Удалить рецепт</button><button className="btn primary" onClick={close}>Закрыть</button></div>
+          <div className="modal-footer"><button className="btn" disabled={offline || busy} onClick={() => open({ kind: "delete", recipe: selected })}><Trash2 size={16} />Удалить рецепт</button><button className="btn" disabled={offline || busy} onClick={() => open({ kind: "edit", recipe: selected })}><Pencil size={16} />Редактировать</button><button className="btn primary" onClick={close}>Закрыть</button></div>
         </>}
         {dialog.kind === "delete" && selected && <>
           <p className="recipe-delete-copy">Удалить «{selected.title}»? Рецепт исчезнет из общей коллекции у всей команды.</p>

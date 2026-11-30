@@ -162,6 +162,4 @@ textarea {
 .avatar-settings > p { font-size: 10px; margin: 10px 0 0; }
 .avatar-settings .error { text-align: left; margin-top: 12px; }
 .account-edit-button { margin-bottom: 18px; }
-.month-cell .shift-chip > .chip-owner { display: flex; align-items: center; gap: 4px; }
-.chip-owner .avatar.small { width: 16px; height: 16px; font-size: 6px; }
-.chip-owner > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.month-cell .shift-chip > .chip-owner { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

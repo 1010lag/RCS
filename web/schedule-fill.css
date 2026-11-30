@@ -1,0 +1,32 @@
+.schedule-fill-panel { padding: 14px 18px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); background: var(--surface-subtle, #fafafb); }
+.schedule-fill-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
+.schedule-fill-type { display: grid; gap: 6px; flex: 1 1 200px; min-width: 0; font-size: 12px; font-weight: 650; }
+.schedule-fill-type select { width: 100%; max-width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface, #fff); color: var(--text-primary); font: inherit; }
+.schedule-fill-count { margin: auto 4px 12px; font-size: 12px; color: var(--text-secondary); }
+.schedule-fill-controls .btn { min-height: 40px; font-size: 12px; }
+.schedule-fill-hint { margin: 10px 0 0; font-size: 12px; line-height: 1.6; color: var(--text-secondary); }
+.schedule-fill-selection { margin-top: 12px; font-size: 12px; }
+.schedule-fill-selection summary { cursor: pointer; font-weight: 650; }
+.schedule-fill-selection ul { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; max-height: 220px; overflow-y: auto; }
+.schedule-fill-selection li { display: flex; gap: 10px; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--border); }
+.schedule-fill-selection li > span { min-width: 0; overflow-wrap: anywhere; }
+.schedule-fill-selection small { display: block; margin-top: 4px; color: var(--text-secondary); }
+.schedule-fill-selection .icon-btn { flex-shrink: 0; }
+.schedule-pick-cell { display: grid; place-items: center; width: 100%; min-height: 44px; padding: 6px; border: 1px dashed var(--stroke, #d4d4da); border-radius: 5px; background: var(--surface, #fff); color: var(--text-muted); text-align: left; }
+.schedule-pick-cell:hover:not(:disabled) { border-color: var(--accent, #bc2d26); background: var(--accent-surface, #fff0ee); }
+.schedule-pick-cell.selected { display: block; border: 2px solid var(--accent, #bc2d26); padding: 5px; background: var(--accent-surface, #fff0ee); }
+.schedule-pick-cell.selected .chip-time, .schedule-pick-cell.selected .chip-type { color: var(--accent, #bc2d26); }
+.schedule-pick-cell.selected .chip-type { gap: 4px; }
+.schedule-pick-cell.selected .chip-type svg { flex-shrink: 0; }
+.schedule-table.day-view .schedule-pick-cell { max-width: 270px; }
+.schedule-table.day-view .schedule-pick-cell .chip-time { font-size: 12px; }
+.schedule-table.day-view .schedule-pick-cell .chip-type { font-size: 10px; }
+@media (max-width: 680px) {
+  .schedule-fill-panel { padding: 12px; }
+  .schedule-fill-controls { gap: 8px; }
+  .schedule-fill-type { flex-basis: 100%; }
+  .schedule-fill-type select { font-size: 16px; min-height: 44px; }
+  .schedule-fill-count { flex-basis: 100%; margin: 2px 0; }
+  .schedule-fill-controls .btn { flex: 1; min-height: 44px; }
+  .schedule-fill-selection .icon-btn { min-width: 44px; min-height: 44px; }
+}

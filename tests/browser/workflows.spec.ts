@@ -512,7 +512,7 @@ test("Android portrait at 9:16 keeps app controls within the phone screen", asyn
   await context.close();
 });
 
-test("barista uploads an avatar that persists and appears in day and month calendars", async ({ page }) => {
+test("barista avatar persists in the profile while calendars stay compact without avatars", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.context().addCookies([{
     name: "rcs_session", value: "native-layout-test-session",
@@ -534,10 +534,14 @@ test("barista uploads an avatar that persists and appears in day and month calen
   await page.reload();
   await expect(page.locator(".profile-card > .avatar img")).toBeVisible();
   await page.locator(".bottom-nav").getByRole("button", { name: "График", exact: true }).click();
-  await expect(page.locator('.person-cell img[alt="Аватар: Анна Смирнова"]')).toBeVisible();
+  await expect(page.locator('.person-cell').filter({ hasText: "Анна Смирнова" })).toBeVisible();
+  await expect(page.locator('.schedule-panel .avatar')).toHaveCount(0);
+  await page.getByRole("button", { name: "Неделя", exact: true }).click();
+  await expect(page.locator('.schedule-panel .avatar')).toHaveCount(0);
   await page.getByRole("button", { name: "Месяц", exact: true }).click();
-  await expect(page.locator('.chip-owner img[alt="Аватар: Анна Смирнова"]').first()).toBeVisible();
-  await page.screenshot({ path: ".data/qa/avatar-in-calendar.png", fullPage: true });
+  await expect(page.locator('.chip-owner').filter({ hasText: "Анна Смирнова" }).first()).toBeVisible();
+  await expect(page.locator('.schedule-panel .avatar')).toHaveCount(0);
+  await page.screenshot({ path: ".data/qa/compact-calendar-without-avatars.png", fullPage: true });
   await page.locator(".bottom-nav").getByRole("button", { name: "Профиль", exact: true }).click();
   await page.getByRole("button", { name: "Удалить аватарку", exact: true }).click();
   await expect(page.locator(".profile-card > .avatar img")).toHaveCount(0);
@@ -548,12 +552,17 @@ test("month calendar has continuous readable weeks, boundary shifts and fits a p
     name: "rcs_session", value: "calendar-ui-test-session",
     url: "http://127.0.0.1:3181", httpOnly: true, sameSite: "Strict",
   }]);
-  const team = await (await page.request.get("/api/team")).json();
+  const headers = { "X-CSRF-Token": "calendar-csrf" };
+  const employeeResponse = await page.request.post("/api/employees", { headers, data: {
+    name: "Границы календаря", phone: "+375299999930", role: "barista", rate: "10.00", pay_type: "hourly", password: "CalendarBoundary!2026",
+  } });
+  expect(employeeResponse.ok(), await employeeResponse.text()).toBe(true);
+  const employee = await employeeResponse.json();
   const types = await (await page.request.get("/api/shift-types")).json();
   for (const date of ["2026-10-26", "2026-12-06"]) {
-    const response = await page.request.post("/api/shifts", { headers: { "X-CSRF-Token": "calendar-csrf" }, data: {
+    const response = await page.request.post("/api/shifts", { headers, data: {
       date, start_time: "10:00", end_time: "11:00", type_id: types[0].id,
-      user_id: team.find((user: any) => user.name === "Анна Смирнова").id, status: "confirmed",
+      user_id: employee.id, status: "confirmed",
     } });
     expect(response.ok(), await response.text()).toBe(true);
   }
@@ -599,7 +608,7 @@ test("month calendar has continuous readable weeks, boundary shifts and fits a p
     return rows;
   }
   expect(await checkMonth("2026-11", 30)).toBe(6);
-  for (const date of ["2026-10-26", "2026-12-06"]) await expect(page.locator(`.month-cell[data-date="${date}"] .shift-chip`)).toContainText("10:00");
+  for (const date of ["2026-10-26", "2026-12-06"]) await expect(page.locator(`.month-cell[data-date="${date}"] .shift-chip`).filter({ hasText: employee.name })).toContainText("10:00");
   await page.screenshot({ path: ".data/qa/calendar-redesign-light.png", fullPage: true });
   await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
   await checkMonth("2026-11", 30);

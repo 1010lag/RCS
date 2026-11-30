@@ -55,6 +55,7 @@ export interface Shift {
   minutes?: number;
   pay_type?: PayType;
   rate?: string;
+  rate_override?: boolean;
   amount?: string;
   comment?: string;
   version: number;

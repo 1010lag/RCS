@@ -676,6 +676,35 @@ describe("Personal adjustments and exchange notifications", () => {
 });
 
 describe("Calendar and pay", () => {
+  it("assigns multiple dates and special rates atomically with idempotent retries", async () => {
+    const nextDay = new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10);
+    const assignment = { user_id: ids[1], type_id: typeId, type_version: 1 };
+    const body = { date: day, assignments: [{ ...assignment, rate_override: "20.00" }, { ...assignment, date: nextDay }] }, key = uid();
+    const response = await call(admin, "POST", "/shifts/batch", body, key);
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json().count).toBe(2);
+    const schedule = (await call(admin, "GET", `/schedule?from=${day}&to=${nextDay}`)).json();
+    expect(schedule).toEqual([
+      expect.objectContaining({ date: day, rate: "20.00", rate_override: true, amount: "40.00" }),
+      expect.objectContaining({ date: nextDay, rate: "14.00", rate_override: false, amount: "28.00" }),
+    ]);
+    expect((await call(admin, "POST", "/shifts/batch", body, key)).json()).toEqual(response.json());
+    expect(await db.query("SELECT id FROM shifts")).toHaveLength(2);
+  });
+  it("rolls back every date when a later assignment overlaps", async () => {
+    const nextDay = new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10);
+    await shift(ids[2], { date: nextDay });
+    const notices = await db.query("SELECT * FROM notifications"), audits = await db.query("SELECT * FROM audit_logs"), events = await db.query("SELECT * FROM events");
+    const assignment = { type_id: typeId, type_version: 1 };
+    const response = await call(admin, "POST", "/shifts/batch", { date: day, assignments: [{ ...assignment, user_id: ids[1], rate_override: "25.00" }, { ...assignment, user_id: ids[2], date: nextDay }] }, uid());
+    expect(response.statusCode).toBe(409);
+    expect(response.json().code).toBe("BATCH_SHIFT_OVERLAP");
+    expect((await db.query("SELECT date::text FROM shifts"))).toEqual([{ date: nextDay }]);
+    expect(await db.query("SELECT * FROM notifications")).toHaveLength(notices.length);
+    expect(await db.query("SELECT * FROM audit_logs")).toHaveLength(audits.length);
+    expect(await db.query("SELECT * FROM events")).toHaveLength(events.length);
+    expect(await db.query("SELECT * FROM idempotency")).toHaveLength(0);
+  });
   it("assigns a group using server-side type hours and each employee rate, with idempotent retries", async () => {
     const morning = (await call(admin, "POST", "/shift-types", { name: "Утро", start_time: "08:00", end_time: "15:00", pay_type: "hourly" })).json().id;
     const payload = { date: day, assignments: [{ user_id: ids[1], type_id: typeId, type_version: 1, start_time: "00:01" }, { user_id: ids[2], type_id: morning, type_version: 1 }], status: "confirmed" };
@@ -708,6 +737,10 @@ describe("Calendar and pay", () => {
     expect((await call(admin, "POST", "/shifts/batch", payload)).statusCode).toBe(422);
     expect((await call(admin, "POST", "/shifts/batch", { ...payload, date: "2026-02-30" }, uid())).statusCode).toBe(422);
     expect((await call(admin, "POST", "/shifts/batch", { ...payload, assignments: Array(51).fill(payload.assignments[0]) }, uid())).statusCode).toBe(422);
+    expect((await call(admin, "POST", "/shifts/batch", { ...payload, assignments: [{ ...payload.assignments[0], date: "2026-02-30" }] }, uid())).statusCode).toBe(422);
+    const distant = new Date(Date.parse(day) + 94 * 86400000).toISOString().slice(0, 10);
+    expect((await call(admin, "POST", "/shifts/batch", { ...payload, assignments: [payload.assignments[0], { ...payload.assignments[0], date: distant }] }, uid())).json().code).toBe("INVALID_PERIOD");
+    expect((await call(admin, "POST", "/shifts/batch", { ...payload, assignments: [payload.assignments[0], { ...payload.assignments[0], user_id: ids[2], rate_override: "-5" }] }, uid())).statusCode).toBe(422);
     await db.query("UPDATE shift_types SET version=2 WHERE id=$1", [typeId]);
     expect((await call(admin, "POST", "/shifts/batch", payload, uid())).json().code).toBe("STALE_VERSION");
     await db.query("UPDATE users SET active=false WHERE id=$1", [ids[1]]);
@@ -1090,7 +1123,7 @@ describe("Individual hourly rates", () => {
     expect((await call(a, "GET", `/shifts/${id}`)).json().amount).toBe("28.00");
     expect((await call(admin, "POST", "/shift-types", { name: "Фиксированная", start_time: "08:00", end_time: "10:00", pay_type: "shift" })).json().code).toBe("FIXED_RATE_REQUIRED");
   });
-  it("reprices all past, ongoing, future, fixed and manually overridden shifts", async () => {
+  it("reprices ordinary past, ongoing, future and fixed shifts while preserving special shift rates", async () => {
     const offset = (n: number) =>
       new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
     const past = await shift(ids[1], { date: offset(-1) });
@@ -1119,24 +1152,25 @@ describe("Individual hourly rates", () => {
       reason: "Повышение квалификации",
     });
     expect(r.statusCode, r.body).toBe(200);
-    expect(r.json().updated_shifts).toBe(7);
+    expect(r.json().updated_shifts).toBe(6);
     for (const [id, rate] of [
       [past, "22.50"],
       [worked, "22.50"],
       [closed, "22.50"],
       [ongoing, "22.50"],
       [future, "22.50"],
-      [manual, "22.50"],
+      [manual, "27.00"],
       [fixed, "22.50"],
       [cancelled, "22.50"],
     ])
       expect((await call(a, "GET", `/shifts/${id}`)).json().rate).toBe(rate);
     expect((await call(b, "GET", `/shifts/${foreign}`)).json().rate).toBe("16.00");
-    expect((await db.query("SELECT rate_override FROM shifts WHERE id=$1", [manual]))[0].rate_override).toBe(false);
+    expect((await db.query("SELECT rate_override FROM shifts WHERE id=$1", [manual]))[0].rate_override).toBe(true);
     const payroll = (await call(a, "GET", `/me/payroll?from=${offset(-3)}&to=${offset(3)}`)).json();
     for (const row of payroll) {
-      expect(Number(row.amount)).toBe(row.minutes / 60 * 22.5);
-      expect(Number(row.planned_amount)).toBe(row.planned_minutes / 60 * 22.5);
+      const rate = row.date === offset(1) ? 27 : 22.5;
+      expect(Number(row.amount)).toBe(row.minutes / 60 * rate);
+      expect(Number(row.planned_amount)).toBe(row.planned_minutes / 60 * rate);
     }
     expect(payroll.filter((row: any) => row.minutes > 0)).toHaveLength(3);
     expect(
@@ -1225,6 +1259,98 @@ describe("Individual hourly rates", () => {
     expect(result.statusCode, result.body).toBe(200);
     expect((await call(a, "GET", `/shifts/${id}`)).json()).toMatchObject({ rate: "90.00", pay_type: "shift", amount: "90.00" });
     expect((await call(a, "GET", `/me/payroll?from=${date}&to=${date}`)).json()[0].amount).toBe("90.00");
+  });
+});
+
+describe("Special shift rates", () => {
+  it("uses a shift's hourly rate in every pay view and its extra minutes without exposing colleagues' finances", async () => {
+    const id = await shift(ids[1], { rate_override: "20.00" });
+    await shift(ids[1], { start_time: "17:00", end_time: "19:00" });
+    for (const client of [admin, a])
+      expect((await call(client, "GET", `/shifts/${id}`)).json()).toMatchObject({ rate: "20.00", pay_type: "hourly", rate_override: true, amount: "40.00" });
+    expect((await call(admin, "GET", `/schedule?from=${day}&to=${day}`)).json().find((s: any) => s.id === id)).toMatchObject({ rate_override: true, amount: "40.00" });
+    expect((await call(a, "GET", `/me/shifts?from=${day}&to=${day}`)).json().find((s: any) => s.id === id)).toMatchObject({ rate_override: true, amount: "40.00" });
+    for (const path of [`/shifts/${id}`, `/schedule?from=${day}&to=${day}`]) {
+      const response = (await call(b, "GET", path)).json(), row = Array.isArray(response) ? response.find((s: any) => s.id === id) : response;
+      for (const property of ["rate", "pay_type", "rate_override", "amount"]) expect(row).not.toHaveProperty(property);
+    }
+    for (const [client, path] of [[a, "/me/payroll"], [admin, `/payroll?user_id=${ids[1]}`]] as const) {
+      const rows = (await call(client, "GET", `${path}${path.includes("?") ? "&" : "?"}from=${day}&to=${day}`)).json();
+      expect(rows).toEqual([expect.objectContaining({ planned_minutes: 240, planned_amount: "68.00" })]);
+    }
+    const date = new Date(Date.parse(day) - 86400000).toISOString().slice(0, 10);
+    const worked = await shift(ids[1], { date, status: "closed", rate_override: "20.00" });
+    const adjustment = await call(admin, "POST", `/shifts/${worked}/adjustments`, { minutes: 30, amount: "5.00", reason: "Дополнительные часы" });
+    expect(adjustment.statusCode, adjustment.body).toBe(200);
+    expect((await call(a, "GET", `/shifts/${worked}`)).json()).toMatchObject({ rate: "20.00", amount: "55.00", adjustment_minutes: 30, adjustment_amount: "5.00" });
+    expect((await call(a, "GET", `/adjustments?shift_id=${worked}`)).json()[0].credit_amount).toBe("15.00");
+    expect((await call(a, "GET", `/me/payroll?from=${date}&to=${date}`)).json()).toEqual([expect.objectContaining({ minutes: 150, amount: "55.00" })]);
+    expect((await call(admin, "GET", `/payroll?from=${date}&to=${date}&user_id=${ids[1]}`)).json()).toEqual((await call(a, "GET", `/me/payroll?from=${date}&to=${date}`)).json());
+    // Negative adjustments must be checked against the effective special rate.
+    expect((await call(admin, "POST", `/shifts/${worked}/adjustments`, { minutes: 0, amount: "-54.00", reason: "Уточнение начисления" })).statusCode).toBe(200);
+    expect((await call(a, "GET", `/shifts/${worked}`)).json().amount).toBe("1.00");
+  });
+  it("preserves an omitted rate, allows an explicit reset, audits changes and validates permissions and versions", async () => {
+    const id = await shift(ids[1], { rate_override: "25.00" });
+    const body = { date: day, start_time: "20:00", end_time: "22:00", type_id: typeId, user_id: ids[1], status: "confirmed", version: 1 };
+    expect((await call(a, "PATCH", `/shifts/${id}`, { ...body, rate_override: "100.00" })).statusCode).toBe(403);
+    for (const rate_override of ["0", "-5", "20.123", "abc", false])
+      expect((await call(admin, "PATCH", `/shifts/${id}`, { ...body, rate_override })).statusCode).toBe(422);
+    expect((await call(admin, "PATCH", `/shifts/${id}`, { ...body, comment: "Другие поля" })).statusCode).toBe(200);
+    expect((await call(a, "GET", `/shifts/${id}`)).json()).toMatchObject({ rate: "25.00", rate_override: true, amount: "50.00", version: 2 });
+    expect((await call(admin, "PATCH", `/shifts/${id}`, { ...body, rate_override: "30.00" })).statusCode).toBe(409);
+    expect((await call(admin, "PATCH", `/shifts/${id}`, { ...body, version: 2, rate_override: "30.00" })).statusCode).toBe(200);
+    expect((await call(a, "GET", `/shifts/${id}`)).json()).toMatchObject({ rate: "30.00", rate_override: true, amount: "60.00" });
+    const logs = await db.query("SELECT before_value,after_value FROM audit_logs WHERE entity_id=$1 AND action='Смена изменена' ORDER BY created_at", [id]);
+    expect(logs.at(-1)).toMatchObject({ before_value: { rate: "25.00", rate_override: true }, after_value: { rate: "30.00", pay_type: "hourly", rate_override: true } });
+    expect((await call(a, "GET", "/notifications")).json()[0].title).toBe("Ваша смена изменена");
+    expect((await call(admin, "PATCH", `/shifts/${id}`, { ...body, version: 3, rate_override: null })).statusCode).toBe(200);
+    expect((await call(a, "GET", `/shifts/${id}`)).json()).toMatchObject({ rate: "14.00", rate_override: false, amount: "28.00" });
+  });
+  it.each(["profile", "hourly"])("keeps special pay and correction credits through the %s employee rate editor", async editor => {
+    const date = new Date(Date.parse(day) - 86400000).toISOString().slice(0, 10);
+    const id = await shift(ids[1], { date, status: "closed", rate_override: "25.00" });
+    await call(admin, "POST", `/shifts/${id}/adjustments`, { minutes: 30, amount: "5.00", reason: "Дополнительная работа" });
+    const body = { rate: "10.00", version: 1, reason: "Обновление общей ставки", ...(editor === "profile" ? { name: "Анна", phone: "+375290000001", pay_type: "shift", active: true } : {}) };
+    expect((await call(admin, "PATCH", `/employees/${ids[1]}${editor === "hourly" ? "/hourly-rate" : ""}`, body)).statusCode).toBe(200);
+    expect((await call(a, "GET", `/shifts/${id}`)).json()).toMatchObject({ rate: "25.00", pay_type: "hourly", rate_override: true, amount: "67.50", version: 2 });
+    expect((await call(a, "GET", `/me/payroll?from=${date}&to=${date}`)).json()).toEqual([expect.objectContaining({ minutes: 150, amount: "67.50" })]);
+    expect((await call(a, "GET", `/adjustments?shift_id=${id}`)).json()[0].credit_amount).toBe("17.50");
+    expect(await db.query("SELECT id FROM audit_logs WHERE entity_id=$1 AND action='Ставка смены пересчитана'", [id])).toHaveLength(0);
+  });
+  it("retains the shift's special rate and payment model through quote, transfer and rollback", async () => {
+    await db.query("UPDATE users SET rate=90,pay_type='shift' WHERE id=$1", [ids[2]]);
+    const id = await shift(ids[1], { rate_override: "25.00" }), listing = await list(id), q = await quote(listing);
+    expect(q).toMatchObject({ rate: "25.00", pay_type: "hourly", amount: "50.00" });
+    expect((await call(b, "POST", `/exchange/${listing}/take`, { version: q.version }, uid())).statusCode).toBe(200);
+    expect((await call(b, "GET", `/shifts/${id}`)).json()).toMatchObject({ rate: "25.00", pay_type: "hourly", rate_override: true, amount: "50.00" });
+    expect((await call(b, "GET", `/me/payroll?from=${day}&to=${day}`)).json()[0].planned_amount).toBe("50.00");
+    expect((await call(admin, "POST", `/exchange/${listing}/rollback`, { reason: "Возврат особой смены" })).statusCode).toBe(200);
+    expect((await call(a, "GET", `/shifts/${id}`)).json()).toMatchObject({ rate: "25.00", pay_type: "hourly", rate_override: true, amount: "50.00" });
+    const current = (await call(admin, "GET", `/shifts/${id}`)).json();
+    expect((await call(admin, "PATCH", `/shifts/${id}`, { date: day, start_time: "20:00", end_time: "22:00", type_id: typeId, user_id: ids[2], status: "confirmed", version: current.version })).statusCode).toBe(200);
+    expect((await call(b, "GET", `/shifts/${id}`)).json()).toMatchObject({ rate: "25.00", pay_type: "hourly", rate_override: true, amount: "50.00" });
+  });
+  it("supports special fixed payments without multiplying them by hours or extra minutes", async () => {
+    await db.query("UPDATE users SET pay_type='shift',rate=90 WHERE id=$1", [ids[1]]);
+    const id = await shift(ids[1], { rate_override: "120.00" });
+    expect((await call(a, "GET", `/shifts/${id}`)).json()).toMatchObject({ rate: "120.00", pay_type: "shift", amount: "120.00", rate_override: true });
+    expect((await call(admin, "POST", `/shifts/${id}/adjustments`, { minutes: 30, amount: "5.00", reason: "Премия за особую смену" })).statusCode).toBe(200);
+    expect((await call(a, "GET", `/shifts/${id}`)).json().amount).toBe("125.00");
+    expect((await call(a, "GET", `/adjustments?shift_id=${id}`)).json()[0].credit_amount).toBe("5.00");
+    expect((await call(a, "GET", `/me/payroll?from=${day}&to=${day}`)).json()[0].planned_amount).toBe("125.00");
+  });
+  it("keeps legacy personal correction credits at the special rate after a transfer and profile rate change", async () => {
+    const id = await shift(ids[1], { rate_override: "25.00" });
+    await call(admin, "POST", `/shifts/${id}/adjustments`, { minutes: 30, amount: "5.00", reason: "Личная доплата до передачи" });
+    // Legacy records can predate the rule forbidding transfers after corrections.
+    await db.query("UPDATE shifts SET user_id=$1 WHERE id=$2", [ids[2], id]);
+    expect((await call(a, "GET", `/me/payroll?from=${day}&to=${day}`)).json()[0]).toMatchObject({ planned_minutes: 30, planned_amount: "17.50" });
+    expect((await call(admin, "PATCH", `/employees/${ids[1]}/hourly-rate`, { rate: "10.00", version: 1, reason: "Изменение обычной ставки" })).statusCode).toBe(200);
+    expect((await call(a, "GET", `/me/payroll?from=${day}&to=${day}`)).json()[0].planned_amount).toBe("17.50");
+    expect((await call(b, "GET", `/shifts/${id}`)).json()).toMatchObject({ amount: "50.00", rate: "25.00", rate_override: true });
+    expect((await call(b, "GET", `/me/payroll?from=${day}&to=${day}`)).json()[0]).toMatchObject({ planned_minutes: 120, planned_amount: "50.00" });
+    expect((await call(a, "GET", `/adjustments?shift_id=${id}`)).json()[0].credit_amount).toBe("17.50");
   });
 });
 

@@ -5,7 +5,7 @@ export async function payrollRows(db: Database, from: string, to: string, user?:
   const filterParams = user ? [from, to, user] : [from, to];
   const params = user ? [from, to, asOf, user] : [from, to, asOf];
   const unresolved = await db.query(
-    `SELECT a.id FROM adjustments a JOIN shifts s ON s.id=a.shift_id JOIN users u ON u.id=a.user_id WHERE s.date BETWEEN $1 AND $2 AND s.status<>'cancelled' AND a.user_id IS DISTINCT FROM s.user_id AND u.rate IS NULL AND a.credit_amount IS NULL AND a.minutes<>0 ${user ? "AND a.user_id=$3" : ""} LIMIT 1`, filterParams,
+    `SELECT a.id FROM adjustments a JOIN shifts s ON s.id=a.shift_id JOIN users u ON u.id=a.user_id WHERE s.date BETWEEN $1 AND $2 AND s.status<>'cancelled' AND a.user_id IS DISTINCT FROM s.user_id AND (u.rate IS NULL OR s.rate_override) AND a.credit_amount IS NULL AND a.minutes<>0 ${user ? "AND a.user_id=$3" : ""} LIMIT 1`, filterParams,
   );
   if (unresolved.length) fail("ADJUSTMENT_REVIEW_REQUIRED", "Старая корректировка часов требует проверки суммы администратором. Начисления не будут перенесены другому сотруднику", 409);
   return db.query(
@@ -16,7 +16,7 @@ export async function payrollRows(db: Database, from: string, to: string, user?:
       FROM shifts s JOIN users u ON u.id=s.user_id ${adjustmentJoin} WHERE s.date BETWEEN $1 AND $2 AND s.status<>'cancelled' ${user ? "AND s.user_id=$4" : ""}
     ), personal AS (
       SELECT a.user_id,u.name,s.date,sum(a.minutes)::integer AS minutes,
-      CASE WHEN u.rate IS NULL THEN sum(COALESCE(a.credit_amount,a.amount))
+      CASE WHEN s.rate_override OR u.rate IS NULL THEN sum(COALESCE(a.credit_amount,a.amount))
       WHEN u.pay_type='shift' THEN sum(a.amount)
       ELSE round((EXTRACT(EPOCH FROM(s.end_at-s.start_at))/60+sum(a.minutes))*u.rate/60,2)
         -round(EXTRACT(EPOCH FROM(s.end_at-s.start_at))/60*u.rate/60,2)+sum(a.amount) END AS amount,

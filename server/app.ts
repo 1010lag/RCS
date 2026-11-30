@@ -57,6 +57,13 @@ const passwordSchema = z.string().min(4, "Пароль должен содерж
 const reasonSchema = z.object({
   reason: z.string().trim().min(3, "Укажите причину (от 3 символов)").max(1000),
 });
+const recipeParameter = z.string().trim().max(80).default("");
+const recipeSchema = z.object({
+  method: z.enum(["aeropress", "v60", "bonavita"]),
+  title: z.string().trim().min(1, "Добавьте название рецепта").max(120),
+  coffee: recipeParameter, water: recipeParameter, temperature: recipeParameter, grind: recipeParameter, brew_time: recipeParameter,
+  instructions: z.string().trim().min(1, "Опишите приготовление").max(8000),
+});
 const paramsId = (req: FastifyRequest) =>
   idSchema.parse((req.params as any).id);
 function assertOpenListing(listing: any, at: Date) {
@@ -279,18 +286,23 @@ export async function createApp(
     "SELECT r.id,r.method,r.title,r.coffee,r.water,r.temperature,r.grind,r.brew_time,r.instructions,r.created_by,u.name AS author_name,r.created_at FROM recipes r JOIN users u ON u.id=r.created_by WHERE r.deleted_at IS NULL ORDER BY r.created_at DESC,r.id DESC",
   ));
   route("POST", "/recipes", async req => {
-    const parameter = z.string().trim().max(80).default("");
-    const body = z.object({
-      method: z.enum(["aeropress", "v60", "bonavita"]),
-      title: z.string().trim().min(1, "Добавьте название рецепта").max(120),
-      coffee: parameter, water: parameter, temperature: parameter, grind: parameter, brew_time: parameter,
-      instructions: z.string().trim().min(1, "Опишите приготовление").max(8000),
-    }).parse(req.body);
+    const body = recipeSchema.parse(req.body);
     return db.tx(async sql => {
       const id = uid();
       await sql.query("INSERT INTO recipes(id,method,title,coffee,water,temperature,grind,brew_time,instructions,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
         [id, body.method, body.title, body.coffee, body.water, body.temperature, body.grind, body.brew_time, body.instructions, req.user.id]);
       await audit(sql, req.user.id, "Рецепт добавлен", "recipe", id, null, body);
+      return { id };
+    });
+  });
+  route("PUT", "/recipes/:id", async req => {
+    const id = paramsId(req), body = recipeSchema.parse(req.body);
+    return db.tx(async sql => {
+      const recipe = (await sql.query("SELECT * FROM recipes WHERE id=$1 AND deleted_at IS NULL FOR UPDATE", [id]))[0];
+      if (!recipe) fail("NOT_FOUND", "Рецепт уже удалён или не найден", 404);
+      await sql.query("UPDATE recipes SET method=$2,title=$3,coffee=$4,water=$5,temperature=$6,grind=$7,brew_time=$8,instructions=$9 WHERE id=$1",
+        [id, body.method, body.title, body.coffee, body.water, body.temperature, body.grind, body.brew_time, body.instructions]);
+      await audit(sql, req.user.id, "Рецепт изменён", "recipe", id, recipe, { ...recipe, ...body });
       return { id };
     });
   });
@@ -617,7 +629,7 @@ export async function createApp(
         if (u.rate !== null) await updateEmployeeRates(sql, req.user.id, id, u.rate, u.pay_type, b.reason);
         if (String(old.rate) !== String(u.rate) || old.pay_type !== u.pay_type) {
           await notify(sql, [id].filter((recipient) => recipient !== req.user.id), "Ваша ставка изменена",
-            u.rate !== null ? "Все смены и начисления, включая уже отработанные часы, пересчитаны по новой ставке сотрудника." : "Индивидуальная ставка убрана. Для новых смен применяются настройки типа смены.", "adjustments", "payroll");
+            u.rate !== null ? "Смены и начисления, включая уже отработанные часы, пересчитаны по новой ставке сотрудника. Особые ставки отдельных смен сохранены." : "Индивидуальная ставка убрана. Для новых смен применяются настройки типа смены.", "adjustments", "payroll");
         }
         await audit(
           sql,
@@ -637,7 +649,7 @@ export async function createApp(
     true,
   );
   async function updateEmployeeRates(sql: Sql, actor: string, userId: string, rate: string, payType: string, reason: string) {
-    const shifts = await sql.query("SELECT id,rate::text,pay_type,rate_override FROM shifts WHERE user_id=$1 AND status<>'cancelled' ORDER BY id FOR UPDATE", [userId]);
+    const shifts = await sql.query("SELECT id,rate::text,pay_type,rate_override FROM shifts WHERE user_id=$1 AND status<>'cancelled' AND NOT rate_override ORDER BY id FOR UPDATE", [userId]);
     for (const shift of shifts) {
       await sql.query("UPDATE shifts SET rate=$1,pay_type=$2,rate_override=false,version=version+1,updated_at=clock_timestamp() WHERE id=$3", [rate, payType, shift.id]);
       await closeListing(sql, shift.id);
@@ -650,7 +662,7 @@ export async function createApp(
         SELECT a.id,a.credit_amount AS old_credit_amount,a.amount,a.minutes,
         EXTRACT(EPOCH FROM(s.end_at-s.start_at))/60 AS base_minutes,
         sum(a.minutes) OVER(PARTITION BY a.shift_id ORDER BY a.created_at,a.id) AS running_minutes
-        FROM adjustments a JOIN shifts s ON s.id=a.shift_id WHERE a.user_id=$1 AND s.status<>'cancelled'
+        FROM adjustments a JOIN shifts s ON s.id=a.shift_id WHERE a.user_id=$1 AND s.status<>'cancelled' AND NOT s.rate_override
       ), repriced AS (
         SELECT *,CASE WHEN $3='shift' THEN amount ELSE
         round((base_minutes+running_minutes)*$2::numeric/60,2)-round((base_minutes+running_minutes-minutes)*$2::numeric/60,2)+amount END AS credit_amount
@@ -703,7 +715,7 @@ export async function createApp(
           sql,
           [id].filter((recipient) => recipient !== req.user.id),
           "Ваша почасовая ставка изменена",
-          `Все смены (${changed}) и начисления, включая уже отработанные часы, пересчитаны по новой почасовой ставке. Подробности — в ваших начислениях.`,
+          `Смены (${changed}) и начисления, включая уже отработанные часы, пересчитаны по новой почасовой ставке. Особые ставки отдельных смен сохранены. Подробности — в ваших начислениях.`,
           "adjustments",
           "payroll",
         );
@@ -859,19 +871,21 @@ export async function createApp(
       new Date(end) > (await time(sql))
     )
       fail("FUTURE_WORKED", "Будущую смену нельзя отметить отработанной");
+    const preserveOverride = old?.rate_override && b.rate_override === undefined;
+    const overridden = preserveOverride || b.rate_override != null;
     const preserve =
       old &&
       u?.rate == null &&
       old.user_id === b.user_id &&
       old.type_id === b.type_id &&
-      b.rate_override == null;
+      b.rate_override === undefined;
+    const payType = preserveOverride || preserve ? old.pay_type : payTypeFor(type, u);
     const rate =
-      u?.rate != null ? positiveRate(u.rate) : b.rate_override != null
-        ? (type.pay_type === "hourly" ? positiveRate(b.rate_override) : money(b.rate_override))
-        : preserve
+      b.rate_override != null
+        ? (payType === "hourly" ? positiveRate(b.rate_override) : money(b.rate_override))
+        : preserveOverride || preserve
           ? old.rate
           : rateFor(type, u);
-    const payType = u?.rate != null ? u.pay_type : preserve ? old.pay_type : b.rate_override != null ? type.pay_type : payTypeFor(type, u);
     const args = [
       b.date,
       start,
@@ -881,7 +895,7 @@ export async function createApp(
       b.status,
       payType,
       rate,
-      u?.rate != null ? false : preserve ? old.rate_override : b.rate_override != null,
+      Boolean(overridden),
       b.comment,
       b.exchange_locked,
       id,
@@ -898,8 +912,8 @@ export async function createApp(
       old ? "Смена изменена" : "Смена создана",
       "shift",
       id,
-      old ? { date: old.date, user_id: old.user_id, status: old.status } : null,
-      { date: b.date, start_time: b.start_time, end_time: b.end_time, type_name: type.name, user_id: b.user_id, user_name: u?.name ?? "Не назначена", status: b.status },
+      old ? { date: old.date, user_id: old.user_id, status: old.status, rate: old.rate, pay_type: old.pay_type, rate_override: old.rate_override } : null,
+      { date: b.date, start_time: b.start_time, end_time: b.end_time, type_name: type.name, user_id: b.user_id, user_name: u?.name ?? "Не назначена", status: b.status, rate, pay_type: payType, rate_override: Boolean(overridden) },
       b.reason,
     );
     if (old?.user_id && old.user_id !== b.user_id) await notify(sql, [old.user_id].filter((user) => user !== actor),
@@ -935,12 +949,15 @@ export async function createApp(
   route("POST", "/shifts/batch", async (req) => {
     const body = z.object({
       date: z.string(),
-      assignments: z.array(z.object({ user_id: idSchema.nullable(), type_id: idSchema, type_version: z.number().int().positive() })).min(1).max(50),
+      assignments: z.array(z.object({ user_id: idSchema.nullable(), type_id: idSchema, type_version: z.number().int().positive(), date: z.string().optional(), rate_override: z.string().nullable().optional() })).min(1).max(50),
       status: z.enum(["planned", "confirmed"]).default("confirmed"),
       comment: z.string().max(1000).default(""),
       exchange_locked: z.boolean().default(false),
     }).parse(req.body);
     period(body.date, body.date);
+    const dates = body.assignments.map(assignment => assignment.date ?? body.date);
+    for (const date of dates) period(date, date);
+    period([...dates].sort()[0], [...dates].sort().at(-1)!);
     const key = z.string().min(10).max(100).parse(req.headers["idempotency-key"]);
     const requestHash = digest("batch-shifts:" + JSON.stringify(body));
     return db.tx(async (sql) => {
@@ -959,7 +976,7 @@ export async function createApp(
         const person = people.find((person) => person.id === assignment.user_id)?.name ?? "Неназначенная смена";
         try {
           const created = await writeShift(sql, req.user.id, {
-            date: body.date, type_id: type.id, user_id: assignment.user_id,
+            date: assignment.date ?? body.date, type_id: type.id, user_id: assignment.user_id, rate_override: assignment.rate_override,
             start_time: type.start_time.slice(0, 5), end_time: type.end_time.slice(0, 5),
             status: body.status, comment: body.comment, exchange_locked: body.exchange_locked,
           });
@@ -1105,7 +1122,7 @@ export async function createApp(
     )[0];
     if (!u) fail("INACTIVE_USER", "Сотрудник неактивен", 403);
     const rate = rateFor(type, u, s.rate_override ? s.rate : null);
-    const pay_type = u.rate != null ? u.pay_type : s.rate_override ? s.pay_type : payTypeFor(type, u);
+    const pay_type = s.rate_override ? s.pay_type : payTypeFor(type, u);
     const minutes = Math.round(
       (new Date(s.end_at).getTime() - new Date(s.start_at).getTime()) / 60000,
     );
@@ -1254,7 +1271,7 @@ export async function createApp(
           fail("INACTIVE_USER", "Прежний сотрудник неактивен", 409);
         await sql.query(
           "UPDATE shifts SET user_id=$1,rate=$2,pay_type=$3,version=version+1 WHERE id=$4",
-          [l.listed_by, l.old_rate, l.old_pay_type, s.id],
+          [l.listed_by, s.rate_override ? s.rate : l.old_rate, s.rate_override ? s.pay_type : l.old_pay_type, s.id],
         );
         await sql.query(
           "UPDATE exchange_listings SET status='rolled_back' WHERE id=$1",
@@ -1320,7 +1337,7 @@ export async function createApp(
         const check = (
           await sql.query(
             "SELECT CASE WHEN $1='shift' THEN $2::numeric ELSE round($3::numeric*$2::numeric/60,2) END+$4::numeric+$5::numeric AS amount,(CASE WHEN $1='shift' THEN $2::numeric ELSE round($3::numeric*$2::numeric/60,2) END+$5::numeric)-(CASE WHEN $1='shift' THEN $2::numeric ELSE round($6::numeric*$2::numeric/60,2) END) AS credit_amount",
-            [payTypeFor(s, employee), employee?.rate ?? s.rate, minutes, old.amount, b.amount, minutes - b.minutes],
+            [s.rate_override ? s.pay_type : payTypeFor(s, employee), s.rate_override ? s.rate : employee?.rate ?? s.rate, minutes, old.amount, b.amount, minutes - b.minutes],
           )
         )[0];
         if (Number(check.amount) < 0)
