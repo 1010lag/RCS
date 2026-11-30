@@ -32,6 +32,7 @@ test("grinder cleaning stays on a four-day cycle in every calendar view and fits
   await schedule.getByRole("button", { name: "Следующий период", exact: true }).click();
   await expect(schedule.locator('.month-cell[data-date="2026-12-03"] .grinder-cleaning-label')).toBeVisible();
   await schedule.getByRole("button", { name: "Предыдущий период", exact: true }).click();
+  await page.evaluate(async () => { await document.fonts.ready; });
   for (const width of [390, 360]) {
     await page.setViewportSize({ width, height: 844 });
     for (const theme of ["light", "dark"]) {

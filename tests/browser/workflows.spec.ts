@@ -803,6 +803,7 @@ test("four-character issued passwords open the app immediately and can be change
     });
     await employee.reload();
     await expect(employee.getByRole("heading", { name: /Добр/ })).toBeVisible();
+    await employee.unrouteAll({ behavior: "wait" });
     await employee.goto("/#profile");
     await employee.locator(".password-details summary").click();
     await employee.getByLabel("Текущий пароль", { exact: true }).fill("1234");

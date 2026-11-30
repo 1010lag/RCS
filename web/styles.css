@@ -2813,7 +2813,7 @@ table tbody tr:last-child td {
   .month-day { flex-direction: column; gap: 0; font-size: 13px; }
   .month-day-number { width: 24px; height: 24px; }
   .month-day-month { font-size: 9px; padding: 0; line-height: 12px; }
-  .month-cell .grinder-cleaning-label { font-size: 7.5px; letter-spacing: -0.15px; }
+  .month-cell .grinder-cleaning-label { font-family: Arial, sans-serif; font-size: 7.5px; letter-spacing: -0.15px; overflow-wrap: normal; word-break: normal; }
   .month-add { display: none; }
   .month-cell .shift-chip { padding: 3px 2px; min-height: 28px; border-left-width: 2px; }
   .month-cell .chip-time { display: block; font-size: 9px; line-height: 1.2; letter-spacing: -.3px; }
